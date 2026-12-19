@@ -1,0 +1,221 @@
+\documentclass[10pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{float}
+\usepackage{xcolor}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+\usepackage{microtype}
+\usepackage{enumitem}
+\setlist{nosep,leftmargin=1.4em}
+\setlength{\parskip}{0.35em}
+\setlength{\parindent}{0pt}
+
+\newcommand{\ket}[1]{|#1\rangle}
+\newcommand{\bra}[1]{\langle #1|}
+\newcommand{\braket}[2]{\langle #1|#2\rangle}
+\newcommand{\Tr}{\mathrm{Tr}}
+\newcommand{\Dstar}{D^{\ast}}
+\newcommand{\authorcheck}[1]{\textcolor{red!70!black}{\textbf{[#1]}}}
+
+\title{Quantum Imaginary Time Evolution of the Transverse-Field Ising Chain:\\
+How Large a Domain Does QITE Need?}
+\author{AUTHOR\_FIRST AUTHOR\_LAST\\
+\small AUTHOR\_EMAIL@berkeley.edu\\
+\small CS 198-148 Quantum Algorithms DeCal, Fall 2026}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Quantum imaginary time evolution (QITE) replaces the non-unitary operator $e^{-\Delta\tau h}$ by a unitary $e^{-i\Delta\tau A}$ whose Pauli-string generator $A$ acts on a finite \emph{domain} of $D$ qubits around the term $h$. The accuracy of this replacement controls how large $D$ (and hence how expensive the algorithm) has to be. We implement QITE in Qiskit Aer for the periodic transverse-field Ising chain (TFIM) on the paramagnetic side, $g>1$, and verify it against exact diagonalization. We then study a quantity the lecture does not discuss: the \emph{closure deficit} $\varepsilon(D;g)$, the relative squared residual of the best $D$-site Pauli-string unitary for one imaginary-time step at the exact ground state. It can be computed from the $D$-site reduced density matrix alone. For $N=20$ spins and $g=1.25$--$4$ we find that $\varepsilon$ decays roughly exponentially in $D$, with a decay length $\ell$ that grows with the correlation length $\xi=1/\ln g$ as $\ell\propto\xi^{a}$ with $a\approx0.7$--$0.8$ over $\xi\in[0.72,\,4.5]$, depending on the fit window. This is a numerical observation on seven values of $g$ and domain sizes up to $6$, not a proof. We also find that QITE with $D\ge3$ on a $6$-spin ring reaches energy errors of about $10^{-2}$ at $\Delta\tau=0.025$--$0.05$, while $D=2$ stalls at errors of order $0.3$--$0.8$. The code is classical-statevector based and makes no claim of quantum speedup.
+\end{abstract}
+
+%------------------------------------------------------------------
+\section{Introduction}
+\textbf{Problem.} Imaginary-time evolution $e^{-\tau H}\ket{\psi_0}$ projects onto the ground state of $H$ but is not unitary, so it cannot be applied directly on a quantum computer. Lecture~11 presented QITE~\cite{motta2020}, which approximates each normalized non-unitary step by a unitary that is built from Pauli strings supported on a small domain. The method is only practical when that domain stays small; the original paper argues that the required domain size is bounded in terms of the state's correlation length~$C$ and that the classical cost of finding the unitary scales as $\exp(O(C^d))$ in $d$ dimensions~\cite{motta2020}. Our question is quantitative: \emph{for a gapped Ising chain, how does the domain size needed for a given accuracy scale with the correlation length?}
+
+\textbf{Related work.} QITE and its variants were introduced in~\cite{motta2020}; a closely related family of imaginary-time and variational-imaginary-time methods is described in~\cite{mcardle2019}. The TFIM is exactly solvable by a Jordan--Wigner transformation~\cite{pfeuty1970}, which gives the exact correlation length we compare against.
+
+\textbf{Contributions.}
+\begin{enumerate}
+\item A Qiskit Aer implementation of QITE for the periodic TFIM, in which each local unitary is executed as a gate on a simulated statevector. It is cross-checked against a pure-NumPy implementation (maximum amplitude difference of the final states $\le 3\times10^{-8}$) and against exact diagonalization.
+\item A definition of the \emph{closure deficit} $\varepsilon(D;g)$ that depends only on the $D$-site reduced density matrix and is independent of $\Delta\tau$ in the small-step limit (Sec.~\ref{sec:method}).
+\item A numerical study at $N=20$ of $\varepsilon(D;g)$ for the bond and field terms, $g\in\{1.25,\dots,4\}$, $D\in\{2,\dots,6\}$, and a fit of the decay length $\ell(g)$ against $\xi(g)$ (Sec.~\ref{sec:deficit}).
+\item QITE dynamics on a $6$-site ring, and a $\Delta\tau$-study that separates the Trotter error from the domain-truncation error (Sec.~\ref{sec:qite}).
+\end{enumerate}
+
+\textbf{Overview (author's words).} Cooling is non-unitary since unitary operations always preserve information by definition. The cooling operation is many-to-one, since many states will eventually result in the same ground state, and in general along that descent there are many previous states that could have resulted in the current one. In order to run this computation, we need some operation that lets us approximate it using unitary operations, since that is how quantum gates work on a quantum computer. This is what QITE does about it, and our project is finding the dependency between the correlation length, the domain size $D$, and the deficit. $\varepsilon$ measures the deficit as a function of $D$, in the sense of how much our results differ from what we would ideally expect, where $0$ means that it is perfect and $1$ means that our approximation has become completely meaningless, in a sense independent of the real answer.
+
+%------------------------------------------------------------------
+\section{Model and Method}\label{sec:method}
+\subsection{Model}
+We study $H=\sum_{i}h_i$ on $N$ spins with periodic boundary conditions, $H=-J\sum_i Z_iZ_{i+1}-g\sum_i X_i$, $J=1$. There are $N$ bond terms $h=-JZ_iZ_{i+1}$ and $N$ field terms $h=-gX_i$. The model is critical at $g=1$; we use only $g>1$ (paramagnet), where $\xi=1/\ln g$~\cite{pfeuty1970,sachdev}. We checked this numerically from the $ZZ$ correlator at $N=20$: $\xi_\text{num}=1.465$ vs.\ $1.443$ at $g=2$ and $0.725$ vs.\ $0.721$ at $g=4$; closer to criticality finite-size and fitting-range effects grow ($g=1.25$: $5.9$ vs.\ $4.48$). Qubit $i$ is site $i$ (Qiskit little-endian ordering).
+
+\subsection{One QITE step}
+For a normalized state $\ket{\psi}$ and one term $h$, the normalized imaginary-time step is $\ket{\psi'}=c^{-1/2}e^{-\Delta\tau h}\ket{\psi}$ with $c=\bra\psi e^{-2\Delta\tau h}\ket\psi$. Define $\ket{\Delta}=(\ket{\psi'}-\ket{\psi})/\Delta\tau$. QITE looks for a Hermitian $A=\sum_I a_I\sigma_I$, $a_I\in\mathbb R$, where $\sigma_I$ runs over Pauli strings on a domain of $D$ sites containing the support of $h$, such that $e^{-i\Delta\tau A}\ket\psi\approx\ket{\psi'}$. To first order in $\Delta\tau$ this means $\ket\Delta\approx -iA\ket\psi$, so we minimize
+\begin{equation}
+R(a)=\bigl\|\ket\Delta+iA\ket\psi\bigr\|^2 .
+\end{equation}
+Setting $\partial R/\partial a_I=0$ gives the linear system (our derivation)
+\begin{equation}
+\mathrm{Re}(S)\,a=\mathrm{Im}(z),\qquad S_{IJ}=\bra\psi\sigma_I\sigma_J\ket\psi,\quad z_I=\bra\Delta\sigma_I\ket\psi .
+\label{eq:lsq}
+\end{equation}
+This is the same least-squares problem as in~\cite{motta2020} (there written as $(S+S^{T})a=-b$); our $b$ differs from the paper's by a sign convention, which we resolved by direct numerical check of the residual rather than by assuming equality with the paper's formula. For a real state only Pauli strings with an odd number of $Y$ factors give a non-zero $A\ket\psi$ contribution, which leaves $2^{2D-1}$ unknowns ($8$ for $D=2$, $2048$ for $D=6$). We solve Eq.~\eqref{eq:lsq} with a truncated least-squares solver (relative cutoff $10^{-9}$). On hardware, $S$ and $z$ would be estimated from Pauli measurements; here we read them from the simulated statevector.
+
+A full sweep applies, in order, all $N$ bond terms and then all $N$ field terms (first-order Trotter ordering), each through its own local unitary $e^{-i\Delta\tau A}$, which Qiskit Aer applies as a \texttt{UnitaryGate} on the domain qubits after \texttt{set\_statevector}. We start from $\ket{+}^{\otimes N}$.
+
+\subsection{Closure deficit}
+The residual $R$ cannot reach zero even for an arbitrarily large domain at finite $\Delta\tau$, because $\ket\Delta$ contains a component $p\ket\psi$ with $p=\mathrm{Re}\braket\psi\Delta$ (the norm correction $c^{-1/2}$), and a unitary generator cannot produce it: $\mathrm{Re}\bra\psi iA\ket\psi=0$ for Hermitian $A$. With $\delta^2=\braket\Delta\Delta$ and $R_{\min}=\min_aR(a)$ we therefore define
+\begin{equation}
+\varepsilon(D;g)=\frac{R_{\min}-p^{2}}{\delta^{2}-p^{2}}\in[0,1],
+\end{equation}
+the fraction of the part of $\ket\Delta$ orthogonal to $\ket\psi$ that no $D$-site Pauli generator can capture. All ingredients ($S$, $z$, $\delta^2$, $p$) are expectation values of operators supported on the domain, so $\varepsilon$ is a function of the $D$-site reduced density matrix $\rho_D$ only. We evaluate it at the exact ground state of $H$ (Lanczos, matrix-free, $N=20$), with the domain centered on the term. We checked that $\varepsilon$ is independent of $\Delta\tau\in\{0.02,0.05,0.1,0.2\}$ to $\sim10^{-10}$ (relative), as expected for the linear-response limit. The question we ask is how $\varepsilon$ depends on $D$ and $g$; we define $\Dstar(\varepsilon_0)$ as the smallest $D$ with $\varepsilon<\varepsilon_0$, and the decay length $\ell(g)$ by a straight-line fit $\ln\varepsilon\approx\text{const}-D/\ell$ over $D=3,\dots,6$.
+
+\textbf{Conjecture (hypothesis, not a result).} $\Dstar\propto\xi^{a}$ for some exponent $a$ in the paramagnetic phase. The lecture/paper bound says only that $D$ is controlled by the correlation length; the value of $a$ is what we measure.
+
+%------------------------------------------------------------------
+\section{Results: the closure deficit}\label{sec:deficit}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{fig_deficit.pdf}
+\caption{Closure deficit $\varepsilon(D;g)$ at the exact ground state ($N=20$, $\Delta\tau=0.1$) for the bond term (left) and the field term (right). Legend gives $g$ and $\xi=1/\ln g$.}
+\label{fig:deficit}
+\end{figure}
+
+\begin{table}[H]
+\centering\small
+\caption{Closure deficit $\varepsilon(D;g)$ of the bond term $-Z_iZ_{i+1}$ at $N=20$. For $D=2$ the domain is exactly the support of the term. The field term has the same exponential trend and is larger at every $D$ (tables in the repository: \texttt{results/deficit.json}).}
+\label{tab:deficit}
+\begin{tabular}{@{}rr ccccc@{}}
+\toprule
+$g$ & $\xi$ & $D=2$ & $D=3$ & $D=4$ & $D=5$ & $D=6$\\
+\midrule
+1.25 & 4.48 & $7.96\!\times\!10^{-2}$ & $2.64\!\times\!10^{-2}$ & $8.51\!\times\!10^{-3}$ & $4.02\!\times\!10^{-3}$ & $1.77\!\times\!10^{-3}$ \\
+1.5 & 2.47 & $5.55\!\times\!10^{-2}$ & $1.36\!\times\!10^{-2}$ & $3.08\!\times\!10^{-3}$ & $1.03\!\times\!10^{-3}$ & $3.12\!\times\!10^{-4}$ \\
+1.75 & 1.79 & $4.08\!\times\!10^{-2}$ & $7.72\!\times\!10^{-3}$ & $1.28\!\times\!10^{-3}$ & $3.17\!\times\!10^{-4}$ & $6.99\!\times\!10^{-5}$ \\
+2.0 & 1.44 & $3.12\!\times\!10^{-2}$ & $4.69\!\times\!10^{-3}$ & $5.90\!\times\!10^{-4}$ & $1.12\!\times\!10^{-4}$ & $1.88\!\times\!10^{-5}$ \\
+2.5 & 1.09 & $2.00\!\times\!10^{-2}$ & $2.01\!\times\!10^{-3}$ & $1.59\!\times\!10^{-4}$ & $1.94\!\times\!10^{-5}$ & $2.07\!\times\!10^{-6}$ \\
+3.0 & 0.91 & $1.39\!\times\!10^{-2}$ & $9.94\!\times\!10^{-4}$ & $5.39\!\times\!10^{-5}$ & $4.59\!\times\!10^{-6}$ & $3.38\!\times\!10^{-7}$ \\
+4.0 & 0.72 & $7.81\!\times\!10^{-3}$ & $3.23\!\times\!10^{-4}$ & $9.69\!\times\!10^{-6}$ & $4.66\!\times\!10^{-7}$ & $2.02\!\times\!10^{-8}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Exponential decay in $D$.} Fig.~\ref{fig:deficit} and Table~\ref{tab:deficit} show that $\varepsilon$ decreases by a roughly constant factor per added site, and faster for larger $g$ (shorter $\xi$). The single-site field term at $D=1$ (mean field) is not shown; its $D=2$ value is large ($0.39$--$0.49$), i.e.\ a single extra neighbour is not enough for $-X_i$. The domain sizes needed are
+\begin{align*}
+\Dstar(10^{-2})&:\ \text{bond } [4,4,3,3,3,3,2],\quad \text{field } [5,4,4,3,3,3,3];\\
+\Dstar(10^{-3})&:\ \text{bond } [\text{--},6,5,4,4,3,3],\quad \text{field } [\text{--},6,5,5,4,4,3]
+\end{align*}
+for $g=1.25,1.5,1.75,2,2.5,3,4$ in order, where ``--'' means the threshold was not reached with $D\le6$.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.5\textwidth]{fig_scaling.pdf}
+\caption{Decay length $\ell$ of $\varepsilon(D)$ versus the exact correlation length $\xi=1/\ln g$ (log--log). Lines are power-law fits to the six points with $\xi\le2.6$.}
+\label{fig:scaling}
+\end{figure}
+
+\textbf{Scaling with $\xi$.} The decay lengths range from $\ell\approx0.31$ ($\xi=0.72$) to $\ell\approx1.13$ ($\xi=4.48$) for the bond term (field term: $0.33$ to $1.22$). A log--log fit (Fig.~\ref{fig:scaling}) gives $\ell\propto\xi^{a}$ with $a=0.77\pm0.015$ (bond, six points with $\xi\le2.6$) and $a=0.77\pm0.010$ (field); including the $g=1.25$ point gives $a=0.71\pm0.03$ and $0.72\pm0.02$. The quoted uncertainties are only the statistical errors of the line fit and are smaller than the systematic spread we see when we change the fit window in $D$: using $D\ge2$, $D\ge3$, or $D\ge4$ for the exponential fit of each $\ell$ gives $a=0.75$, $0.77$, $0.81$ (bond, $\xi\le2.6$). A power law describes the data better than an affine law $\ell=\alpha\xi+\beta$ (rms residual of $\ln\ell$: $0.035$ vs.\ $0.084$ for the bond term, $D\ge3$), but both are phenomenological. \textbf{What this supports:} over $\xi\in[0.7,4.5]$ the domain size needed for fixed accuracy grows with $\xi$, and does so sublinearly, with an effective exponent $\approx0.7$--$0.8$. \textbf{What it does not support:} an asymptotic exponent (the range of $\xi$ spans less than one decade, $D\le6$, seven values of $g$), a statement about $g\to1$, or a proof of the conjecture. The ratio $\ell/\xi$ moves from $0.43$ at $\xi=0.72$ to $0.25$ at $\xi=4.48$, so even the statement ``$\ell$ is proportional to $\xi$'' is not what the data show in this window.
+
+\textbf{Finite-size and timestep checks.} At $g=1.5$, bond term, $D=3$, $\varepsilon$ changes by $<2\%$ between $N=12$ and $N=20$ ($0.01387$ to $0.01362$). We did not repeat this check for $g=1.25$, where $\xi$ is largest and finite-size effects are most likely to be significant, which is why we report fits with and without that point.
+
+%------------------------------------------------------------------
+\section{Results: QITE on a ring}\label{sec:qite}
+We ran the full algorithm (Sec.~\ref{sec:method}) on $N=6$, periodic, $\Delta\tau=0.1$, $60$ steps ($\tau=6$), $D=2,\dots,5$, with every local unitary executed in Qiskit Aer, at $g=1.5$ and $g=2$. As a reference we use ``exact term steps'': the same Trotter ordering but with the normalized \emph{exact} $e^{-\Delta\tau h}$ for each term. Because this reference is itself a Trotterized process, its fixed point is not the ground state; its energy error is $0.075$ ($g=1.5$) and $0.092$ ($g=2$) at $\Delta\tau=0.1$. Fig.~\ref{fig:qite} shows the energy error and Table~\ref{tab:qite} the final values.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{fig_qite.pdf}
+\caption{Energy error $E(\tau)-E_0$ along the QITE trajectory (Qiskit Aer, solid) and for the exact-term-step reference (dashed). $D=2$ stalls at a large error; $D\ge3$ follows the reference.}
+\label{fig:qite}
+\end{figure}
+
+\begin{table}[H]
+\centering\small
+\caption{QITE on $N=6$, $g=1.5$: final energy error $E-E_0$ and fidelity with the exact ground state after $\tau=6$ (same total imaginary time for all rows), for three timesteps (numerical engine; Aer was used for $\Delta\tau=0.1$ and agrees to $\le3\times10^{-8}$ in the final state). Each entry is energy error / fidelity. The last column is the exact-term-step reference.}
+\label{tab:qite}
+\begin{tabular}{@{}r cccc c@{}}
+\toprule
+$\Delta\tau$ & $D=2$ & $D=3$ & $D=4$ & $D=5$ & exact term steps\\
+\midrule
+0.1 & 0.5272 / 0.9242 & 0.0677 / 0.9882 & 0.0552 / 0.9904 & 0.0699 / 0.9872 & 0.0749 / 0.9861 \\
+0.05 & 0.7698 / 0.8924 & 0.0198 / 0.9958 & 0.0117 / 0.9982 & 0.0190 / 0.9965 & 0.0203 / 0.9962 \\
+0.025 & 0.7020 / 0.9097 & 0.0231 / 0.9958 & 0.0019 / 0.9998 & 0.0049 / 0.9991 & 0.0053 / 0.9990 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Observations.}
+\begin{enumerate}[label=(\roman*)]
+\item $D=2$ (the support of the term plus nothing) is clearly insufficient: errors of $0.3$--$0.8$ and fidelity $0.89$--$0.96$, and the error does \emph{not} improve as $\Delta\tau$ decreases.
+\item For $D\ge3$ the final energy error is of the same size as the Trotter error of the reference at $\Delta\tau=0.1$; there, the QITE energies are even slightly \emph{lower} than the reference energy for $D=3,4,5$ at $g=1.5$ and for $D=4,5$ at $g=2$ (but not for $D=3$ at $g=2$: $0.107$ vs.\ $0.092$). This is not evidence that QITE is better than exact term steps: the reference is not the ground state, and both processes have different fixed-point biases, all of which are bounded below by $E_0$.
+\item The Trotter error of the reference scales as $\Delta\tau^2$ (errors $0.075$, $0.020$, $0.0053$ for $\Delta\tau=0.1,0.05,0.025$). The $D=4$ error falls with it ($0.055$, $0.012$, $0.0019$), while the $D=3$ error stops improving ($0.068$, $0.020$, $0.023$): this is the domain-truncation floor, consistent with the ground-state deficit of Table~\ref{tab:deficit} being of order $10^{-2}$ for $D=3$ at these $g$.
+\item $D=5$ on a ring with only $N=6$ sites covers five of the six sites, so it is a poor test of locality. Its final error is almost equal to that of the exact-term-step reference at every $\Delta\tau$ (Table~\ref{tab:qite}), which is consistent with its unitaries being nearly exact. The final energy error is not monotone in $D$: $D=5$ is worse than $D=4$ at all three $\Delta\tau$ for $g=1.5$ and at $\Delta\tau=0.1$ for $g=2$, even though the mean per-step residual (first step, last step, and maximum over the run) decreases with $D$. A possible reading is that the $D=4$ truncation error partly offsets the Trotter bias; we have not tested this, so we report the non-monotonicity as observed.
+\item Along the trajectory the mean per-step deficit at the final step is $1.9\times10^{-2}$, $7.5\times10^{-3}$, $1.3\times10^{-3}$ for $D=3,4,5$ at $g=1.5$ ($N=6$), the same order of magnitude as the ground-state values of Table~\ref{tab:deficit} at $N=20$ (for the bond term, $1.4\times10^{-2}$, $3.1\times10^{-3}$, $1.0\times10^{-3}$). The two are not the same quantity ($N=6$ vs.\ $20$, mean over bond and field terms vs.\ bond term only), so we regard this as a plausibility check, not a validation.
+\end{enumerate}
+
+%------------------------------------------------------------------
+\section{Validation}
+\begin{itemize}
+\item Matrix-free Lanczos vs.\ dense diagonalization at $N=6$: $E_0=-10.056946423$ identical to $\sim10^{-15}$; $\langle H\rangle=E_0$ for the returned vector to $4\times10^{-15}$. Energy per site at $N=16$ vs.\ the thermodynamic limit: difference $-2.4\times10^{-7}$ ($g=2$), $-1.6\times10^{-5}$ ($g=1.5$; finite-size).
+\item The fit residual equals the residual computed directly from the full $N=8$ state with the fitted unitary's generator (e.g.\ bond $D=3$: $9.148665\times10^{-3}$ both ways). Flipping the sign of $z$ in Eq.~\eqref{eq:lsq} gives $\varepsilon\approx4$, so the sign convention is the right one.
+\item Aer vs.\ NumPy trajectories agree to $\le3\times10^{-8}$ for all eight $(g,D)$ runs, which validates the qubit ordering and gate placement.
+\end{itemize}
+
+%------------------------------------------------------------------
+\section{Conclusion}
+\textbf{Summary.} We implemented QITE for the TFIM in Qiskit Aer, and showed that the domain size needed for a fixed accuracy grows with the correlation length, sublinearly over the range we can reach. The effective exponent is $\approx0.7$--$0.8$ and depends on the fit window.
+
+\textbf{Interpretation (author's words).} Our results show that the greater the field strength, the smaller the correlation length is, which makes the domain size needed smaller, since with a larger correlation length we are dependent on more adjacent sites. QITE is mainly going to be practical for a strong-field state (large $g$), since the correlation length is reduced, the domain size is smaller in general, and the computation is easier. Our results do not tell us exactly what $\varepsilon$ would be for these higher correlation lengths.
+
+\textbf{Limitations.}
+(1) Everything is classical statevector simulation; the matrix $S$ and vector $z$ are read from the exact state, not estimated from shots, so there is no sampling noise, no hardware noise, and no resource estimate beyond counting $2^{2D-1}$ unknowns. Our original proposal listed a noise/shot-noise study and an alternating-ansatz comparison; we did \emph{not} do these.
+(2) The deficit is evaluated at the exact ground state, not along the QITE trajectory, except for the check in Sec.~\ref{sec:qite}(v).
+(3) $D\le6$, seven values of $g$, one model, one boundary condition, and an exponent with a window-dependent systematic uncertainty that we only partly quantified. The $g=1.25$ point has an untested finite-size error.
+(4) No theory: we do not derive $a$ and make no claim that it is universal.
+(5) The QITE runs are at $N=6$ and the non-monotonic dependence on $D$ is not explained.
+
+\textbf{Dead ends.} Our first definition of the deficit included the unreachable norm component and therefore had a floor $\propto\Delta\tau^2\mathrm{Var}(h)$; subtracting it (above) fixed this.
+
+\textbf{Next steps.} Repeat the deficit measurement with MPS ground states at larger $\xi$; estimate $S$ and $z$ from shots and study the noise sensitivity; test other models or $g<1$.
+
+\textbf{Code.} Public repository: \url{https://github.com/forsellbenjamin/qite-tfim-closure} \authorcheck{AUTHOR: confirm the repository is public and the URL is correct before submitting}.
+
+%------------------------------------------------------------------
+\begin{thebibliography}{9}
+\bibitem{motta2020} M.~Motta, C.~Sun, A.~T.~K.~Tan, M.~J.~O'Rourke, E.~Ye, A.~J.~Minnich, F.~G.~S.~L.~Brand\~ao, G.~K.-L.~Chan, ``Determining eigenstates and thermal states on a quantum computer using quantum imaginary time evolution,'' \emph{Nature Physics} \textbf{16}, 205--210 (2020), arXiv:1901.07653.
+\bibitem{mcardle2019} S.~McArdle, T.~Jones, S.~Endo, Y.~Li, S.~C.~Benjamin, X.~Yuan, ``Variational ansatz-based quantum simulation of imaginary time evolution,'' \emph{npj Quantum Information} \textbf{5}, 75 (2019), arXiv:1804.03023.
+\bibitem{pfeuty1970} P.~Pfeuty, ``The one-dimensional Ising model with a transverse field,'' \emph{Annals of Physics} \textbf{57}, 79--90 (1970).
+\bibitem{sachdev} S.~Sachdev, \emph{Quantum Phase Transitions}, Cambridge University Press (cited for the standard $\nu=1$ scaling of the TFIM; not re-read for this report).
+\bibitem{lec11} CS 198-148 Quantum Algorithms DeCal, Lecture 11 slides (QITE), Fall 2026.
+\end{thebibliography}
+
+%------------------------------------------------------------------
+\section*{AI Usage Statement}
+\textbf{Tools.} Claude (Anthropic; chat interface with code execution, web search and file tools). No other generative AI tool was used.
+
+\textbf{Tasks.} The author chose the topic and proposal (a QITE study on the transverse-field Ising chain tied to Lecture~11) and, because of a deadline change, asked Claude to carry out the whole project. Claude (i) wrote the proposal text, (ii) wrote all code (Lanczos ground state, QITE least-squares solver, Aer driver, figure scripts), (iii) ran all experiments, (iv) defined the closure deficit and derived Eq.~\eqref{eq:lsq}, (v) searched for and read references, and (vi) drafted this report and its figures. The \emph{ideas and wording of this report are therefore largely AI-generated}, with one exception: the two passages marked ``author's words'' (the Overview in Sec.~1 and the Interpretation in Sec.~6) were written by the author after Claude explained the project to him in a question-and-answer exchange; Claude fixed typos and, at the author's clarification, one phrase (``strong-field'' for ``strongly correlated'') and removed a clause about $\varepsilon=1$ meaning the spins are ``uncorrelated'', which is not what $\varepsilon$ measures. The author's other contributions were the choice of topic and direction and the review described below.
+
+\textbf{What the references check covered.} Motta et al.~\cite{motta2020} was fetched and its QITE equations were read by Claude. McArdle et al.~\cite{mcardle2019} and Pfeuty~\cite{pfeuty1970} were only confirmed to exist with correct bibliographic data via web search; their contents were not read in detail, and we use them only for the high-level statements in Sec.~1--2. Sachdev~\cite{sachdev} and the Lecture~11 slides~\cite{lec11} were not re-read for this report. No reference was invented.
+
+\textbf{Verification.} Numerical claims come from code that was run; the checks are listed in Sec.~5 (dense-vs-Lanczos, direct full-state residual, Aer-vs-NumPy, comparison of $\xi$ with $1/\ln g$, $\Delta\tau$- and $N$-independence of $\varepsilon$). Statements in the text about what the data do and do not support were written to match those numbers. Known gaps: the exponent's window dependence, the untested finite-size error at $g=1.25$, and the unexplained non-monotonic dependence on $D$ (Sec.~3--4).
+
+\textbf{Representative prompts and what was done with the outputs.}
+\begin{enumerate}
+\item \emph{(Prompt type, paraphrased) asking Claude to write up a proposal for the Quantum Algorithms final project.} The output was the proposal on which this report is based; the author used it as the proposal.
+\item \emph{``That's due today, you just have to do the whole thing for me basically\ldots{} however quick and dirty\ldots{} I need you to do all the work''} (quoted with typos removed). Claude then wrote and ran the code and drafted the report; the course guidelines were re-read to match the required structure.
+\item \emph{(Claude's own search queries, not prompts by the author)} searches for the Motta et al.\ paper and the other references; used only to verify bibliographic details and to read the QITE equations; see above.
+\item \emph{(Claude's own debugging)} a direct comparison of the least-squares fit with a full-state residual, which revealed and fixed the norm-floor issue (``Dead ends'').
+\item \emph{(Prompt type) asking Claude to explain the project step by step, answering its questions in his own words.} Claude's explanations (why cooling is non-unitary, what the domain and $\varepsilon$ are) were used to check and correct the author's understanding, and the author's answers became the passages marked ``author's words''.
+\end{enumerate}
+Prompt types 3 and 4 were issued by Claude itself during the task rather than typed by the author.
+
+\textbf{Author review.} The author wrote the two passages marked ``author's words'' and went through the explanation described above. \authorcheck{AUTHOR: add one sentence saying what else you actually did before submitting (e.g.\ ``I read the full report and checked the figures''). Delete this note. Do not claim anything you did not do.}
+
+\end{document}

@@ -1,0 +1,74 @@
+{
+ "zz|Dmin=2|xi<=2.6": [
+  0.746,
+  0.018
+ ],
+ "zz|Dmin=2|all": [
+  0.675,
+  0.03
+ ],
+ "zz|Dmin=2|rms_log_resid": {
+  "affine": 0.09,
+  "power": 0.039
+ },
+ "zz|Dmin=3|xi<=2.6": [
+  0.775,
+  0.015
+ ],
+ "zz|Dmin=3|all": [
+  0.71,
+  0.027
+ ],
+ "zz|Dmin=3|rms_log_resid": {
+  "affine": 0.084,
+  "power": 0.035
+ },
+ "zz|Dmin=4|xi<=2.6": [
+  0.81,
+  0.012
+ ],
+ "zz|Dmin=4|all": [
+  0.756,
+  0.022
+ ],
+ "zz|Dmin=4|rms_log_resid": {
+  "affine": 0.075,
+  "power": 0.029
+ },
+ "x|Dmin=2|xi<=2.6": [
+  0.706,
+  0.016
+ ],
+ "x|Dmin=2|all": [
+  0.641,
+  0.027
+ ],
+ "x|Dmin=2|rms_log_resid": {
+  "affine": 0.086,
+  "power": 0.035
+ },
+ "x|Dmin=3|xi<=2.6": [
+  0.772,
+  0.01
+ ],
+ "x|Dmin=3|all": [
+  0.719,
+  0.022
+ ],
+ "x|Dmin=3|rms_log_resid": {
+  "affine": 0.075,
+  "power": 0.028
+ },
+ "x|Dmin=4|xi<=2.6": [
+  0.817,
+  0.011
+ ],
+ "x|Dmin=4|all": [
+  0.765,
+  0.021
+ ],
+ "x|Dmin=4|rms_log_resid": {
+  "affine": 0.073,
+  "power": 0.028
+ }
+}
